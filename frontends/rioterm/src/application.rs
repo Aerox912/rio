@@ -32,6 +32,25 @@ use rio_window::window::{CursorIcon, Fullscreen};
 use std::error::Error;
 use std::time::{Duration, Instant};
 
+// Windows can queue WM_SIZE for its default rectangle before applying the
+// requested client size. During creation only, resolve these buffered events
+// against the live rectangle so they cannot reflow an already sized ConPTY.
+#[cfg(target_os = "windows")]
+fn startup_resize(
+    rendered: bool,
+    queued: rio_window::dpi::PhysicalSize<u32>,
+    client_size: impl FnOnce() -> rio_window::dpi::PhysicalSize<u32>,
+) -> rio_window::dpi::PhysicalSize<u32> {
+    if rendered {
+        return queued;
+    }
+    let live = client_size();
+    if queued != live {
+        log::info!("Startup resize: queued {queued:?}, current {live:?}");
+    }
+    live
+}
+
 pub struct Application<'a> {
     config: rio_backend::config::Config,
     overrides: crate::cli::Overrides,
@@ -2440,6 +2459,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
             }
 
             WindowEvent::Resized(new_size) => {
+                #[cfg(target_os = "windows")]
+                let new_size = startup_resize(
+                    route.window.initial_frame_rendered,
+                    new_size,
+                    || route.window.winit_window.inner_size(),
+                );
                 if new_size.width == 0 || new_size.height == 0 {
                     return;
                 }
@@ -2525,6 +2550,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                     use rio_window::platform::windows::WindowExtWindows;
                     route.window.winit_window.set_cloaked(false);
                     route.window.initial_frame_rendered = true;
+                    log::info!("First window frame submitted and uncloaked");
                 }
 
                 // let duration = start.elapsed();
@@ -2721,6 +2747,19 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn buffered_startup_resize_uses_current_client_size_only_until_first_frame() {
+        use rio_window::dpi::PhysicalSize;
+        let default = PhysicalSize::new(2560, 1024);
+        let requested = PhysicalSize::new(1040, 650);
+        let minimized = PhysicalSize::new(0, 0);
+        assert_eq!(super::startup_resize(false, default, || requested), requested);
+        assert_eq!(super::startup_resize(false, requested, || requested), requested);
+        assert_eq!(super::startup_resize(false, requested, || minimized), minimized);
+        assert_eq!(super::startup_resize(true, default, || unreachable!()), default);
+    }
+
     use super::format_duration;
     use std::time::Duration;
 

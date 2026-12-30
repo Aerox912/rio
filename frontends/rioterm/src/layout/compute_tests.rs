@@ -975,6 +975,37 @@ mod relayout {
         )
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn first_pty_size_respects_scaled_panel_margins() {
+        let text = TextDimensions {
+            width: 10.0,
+            height: 20.0,
+            scale: 1.5,
+        };
+        let outer = ContextDimension::build(
+            812.0, 612.0, text, cell_for(text), 1.0, 14.0, Margin::all(4.0),
+        );
+        let scaled = Margin::all(6.0);
+        assert_eq!((outer.columns, outer.lines), (80, 30));
+        for margin in [Margin::all(2.0), Margin::new(13.5, 17.25, 10.5, 15.75)] {
+            let panel = Panel {
+                margin,
+                ..Default::default()
+            };
+            let first = outer.initial_panel_size(scaled, panel);
+            assert_eq!((first.width, first.height), (812.0, 612.0));
+            if margin == Margin::all(2.0) {
+                assert_eq!((first.columns, first.lines), (79, 29));
+            }
+            let ctx = create_mock_context(VoidListener {}, WindowId::from(0), 0, first);
+            let mut grid = Grid::new(ctx, scaled, [0.; 4], [0.; 4], panel);
+            assert!(grid.apply_taffy_layout(false));
+            let settled = grid.inner[&grid.current].val.dimension;
+            assert_eq!(grid_key(&first), grid_key(&settled));
+        }
+    }
+
     fn tapped_context(
         id: usize,
     ) -> (crate::context::Context<VoidListener>, Receiver<Msg>) {

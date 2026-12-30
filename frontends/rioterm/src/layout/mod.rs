@@ -321,18 +321,15 @@ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
     fn set_position(&mut self, _position: [f32; 2]) {}
 }
 
-impl<T: rio_backend::event::EventListener> ContextGrid<T> {
-    pub fn new(
-        context: Context<T>,
+impl ContextDimension {
+    fn single_panel_tree(
+        self,
         scaled_margin: Margin,
-        border_color: [f32; 4],
-        _border_active_color: [f32; 4],
         panel_config: rio_backend::config::layout::Panel,
-    ) -> Self {
-        let id = context.route_id;
-        let width = context.dimension.width;
-        let height = context.dimension.height;
-        let scale = context.dimension.dimension.scale;
+    ) -> (TaffyTree<()>, NodeId, NodeId) {
+        let width = self.width;
+        let height = self.height;
+        let scale = self.dimension.scale;
 
         let mut tree: TaffyTree<()> = TaffyTree::new();
 
@@ -382,6 +379,55 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
             .expect("Failed to create panel node");
         tree.add_child(root_node, panel_node)
             .expect("Failed to add child");
+
+        (tree, root_node, panel_node)
+    }
+
+    // ConPTY receives a grid before the first resize. Match the rounded
+    // Taffy panel, preserving the outer bounds for ContextGrid::new.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn initial_panel_size(
+        mut self,
+        scaled_margin: Margin,
+        panel_config: rio_backend::config::layout::Panel,
+    ) -> Self {
+        let (mut tree, root, panel) = self.single_panel_tree(scaled_margin, panel_config);
+        let available = geometry::Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        };
+        if let Ok(layout) = tree
+            .compute_layout(root, available)
+            .and_then(|_| tree.layout(panel))
+        {
+            (self.columns, self.lines) = compute(
+                layout.size.width,
+                layout.size.height,
+                self.cell,
+                Margin::all(0.0),
+                self.dimension.scale,
+            );
+        }
+        self
+    }
+}
+
+impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+    pub fn new(
+        context: Context<T>,
+        scaled_margin: Margin,
+        border_color: [f32; 4],
+        _border_active_color: [f32; 4],
+        panel_config: rio_backend::config::layout::Panel,
+    ) -> Self {
+        let id = context.route_id;
+        let width = context.dimension.width;
+        let height = context.dimension.height;
+        let scale = context.dimension.dimension.scale;
+
+        let (tree, root_node, panel_node) = context
+            .dimension
+            .single_panel_tree(scaled_margin, panel_config);
 
         // Use NodeId as the key
         let mut inner = FxHashMap::default();

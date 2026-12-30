@@ -24,7 +24,7 @@ use rio_backend::error::{RioError, RioErrorLevel, RioErrorType};
 use rio_backend::event::EventListener;
 use rio_backend::event::WindowId;
 use rio_backend::selection::SelectionRange;
-use rio_backend::sugarloaf::{font::SugarloafFont, Rect, SugarloafErrors};
+use rio_backend::sugarloaf::{font::SugarloafFont, Rect};
 use std::error::Error;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -476,8 +476,9 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
         ctx_config: ContextManagerConfig,
         size: ContextDimension,
         scaled_margin: Margin,
-        sugarloaf_errors: Option<SugarloafErrors>,
     ) -> Result<Self, Box<dyn Error>> {
+        #[cfg(target_os = "windows")]
+        let size = size.initial_panel_size(scaled_margin, ctx_config.panel);
         let initial_context = match ContextManager::create_context(
             event_proxy.clone(),
             window_id,
@@ -510,21 +511,6 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
                 )
             }
         };
-
-        // Sugarloaf has found errors and context need to notify it for the user
-        if let Some(errors) = sugarloaf_errors {
-            if !errors.fonts_not_found.is_empty() {
-                event_proxy.send_event(
-                    RioEvent::ReportToAssistant({
-                        RioError {
-                            report: RioErrorType::FontsNotFound(errors.fonts_not_found),
-                            level: RioErrorLevel::Warning,
-                        }
-                    }),
-                    window_id,
-                );
-            }
-        }
 
         let mut manager = ContextManager {
             current_index: 0,

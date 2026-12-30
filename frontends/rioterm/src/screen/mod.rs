@@ -40,7 +40,7 @@ use rio_backend::crosswords::search::RegexSearch;
 use rio_backend::error::{RioError, RioErrorLevel, RioErrorType};
 use rio_backend::event::{ClickState, EventProxy, SearchState};
 use rio_backend::sugarloaf::{
-    layout::RootStyle, Sugarloaf, SugarloafBackend, SugarloafErrors, SugarloafRenderer,
+    layout::RootStyle, Sugarloaf, SugarloafBackend, SugarloafRenderer,
     SugarloafWindow, SugarloafWindowSize,
 };
 use rio_window::event::ElementState;
@@ -181,8 +181,6 @@ impl Screen<'_> {
         let sugarloaf_layout =
             RootStyle::new(scale as f32, config.fonts.size, config.line_height);
 
-        let mut sugarloaf_errors: Option<SugarloafErrors> = None;
-
         let sugarloaf_window = SugarloafWindow {
             handle: raw_window_handle,
             display: raw_display_handle,
@@ -239,22 +237,6 @@ impl Screen<'_> {
             gpu: gpu.clone(),
         };
 
-        let mut sugarloaf: Sugarloaf = match Sugarloaf::new(
-            sugarloaf_window,
-            sugarloaf_renderer,
-            font_library,
-            sugarloaf_layout,
-        ) {
-            Ok(instance) => instance,
-            Err(instance_with_errors) => {
-                sugarloaf_errors = Some(instance_with_errors.errors);
-                instance_with_errors.instance
-            }
-        };
-
-        #[cfg(wgpu_backend)]
-        sugarloaf.update_filters(config.renderer.filters.as_slice());
-
         let mut renderer = Renderer::new(config);
 
         let bindings = crate::bindings::default_key_bindings(config);
@@ -305,11 +287,13 @@ impl Screen<'_> {
             padding_y_bottom * scale as f32,
             config.margin.left * scale as f32,
         );
-        let (text_dimensions, cell_metrics) = sugarloaf.compute_cell_metrics(
-            config.fonts.size,
-            config.line_height,
-            scale as f32,
-        );
+        let (text_dimensions, cell_metrics) =
+            rio_backend::sugarloaf::layout::compute_cell_metrics(
+                font_library,
+                config.fonts.size,
+                config.line_height,
+                scale as f32,
+            );
         let context_dimension = ContextDimension::build(
             size.width as f32,
             size.height as f32,
@@ -320,15 +304,33 @@ impl Screen<'_> {
             margin,
         );
 
-        let context_manager = context::ContextManager::start(
+        let mut context_manager = context::ContextManager::start(
             event_proxy,
             window_id.into(),
             rich_text_id,
             context_manager_config,
             context_dimension,
             scaled_margin,
-            sugarloaf_errors,
         )?;
+
+        log::info!("Initial terminal context started; initializing renderer");
+        let mut sugarloaf: Sugarloaf = match Sugarloaf::new(
+            sugarloaf_window,
+            sugarloaf_renderer,
+            font_library,
+            sugarloaf_layout,
+        ) {
+            Ok(instance) => instance,
+            Err(instance_with_errors) => {
+                context_manager.report_error_fonts_not_found(
+                    instance_with_errors.errors.fonts_not_found,
+                );
+                instance_with_errors.instance
+            }
+        };
+
+        #[cfg(wgpu_backend)]
+        sugarloaf.update_filters(config.renderer.filters.as_slice());
 
         sugarloaf.set_window_opaque(window_should_be_opaque(config));
         sugarloaf.set_background_color(Some(renderer.dynamic_background.1));
